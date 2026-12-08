@@ -1,0 +1,903 @@
+// MediTrack PostgreSQL + Prisma Schema
+// Multi-organization, multi-facility healthcare information system with UUID primary keys
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FacilityCategory {
+  GENERAL_HOSPITAL
+  SPECIALIST_HOSPITAL
+  PRIMARY_HEALTHCARE_CLINIC
+  PRIVATE_CLINIC
+  DIAGNOSTIC_CENTRE
+  MEDICAL_LABORATORY
+}
+
+model Organization {
+  id           String     @id @default(uuid()) @db.Uuid
+  code         String     @unique
+  name         String
+  address      String?
+  phone        String?
+  email        String?
+  isActive     Boolean    @default(true) @map("is_active")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  facilities   Facility[]
+
+  @@map("organizations")
+}
+
+model Facility {
+  id                  String            @id @default(uuid()) @db.Uuid
+  organizationId      String            @map("organization_id") @db.Uuid
+  code                String
+  name                String
+  category            FacilityCategory
+  address             String?
+  state               String?
+  lga                 String?
+  phone               String?
+  email               String?
+  logoUrl             String?           @map("logo_url")
+  patientNumberPrefix String            @default("MTR") @map("patient_number_prefix")
+  patientSeq          Int               @default(0) @map("patient_seq")
+  isActive            Boolean           @default(true) @map("is_active")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+
+  organization        Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  settings            FacilitySetting?
+  departments         Department[]
+  services            Service[]
+  users               User[]
+  patients            Patient[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("facilities")
+}
+
+model FacilitySetting {
+  id                    String   @id @default(uuid()) @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  facilityId            String   @unique @map("facility_id") @db.Uuid
+  currencyCode          String   @default("NGN") @map("currency_code")
+  primaryColor          String   @default("#0F4C81") @map("primary_color")
+  secondaryColor        String   @default("#0D9488") @map("secondary_color")
+  sessionTimeoutMinutes Int      @default(30) @map("session_timeout_minutes")
+  require2FaForAdmins   Boolean  @default(false) @map("require_2fa_for_admins")
+  vitalAlertConfigJson  Json     @default("{}") @map("vital_alert_config_json")
+  paymentMethodsJson    Json     @default("[\"Cash\",\"Bank Transfer\",\"POS\"]") @map("payment_methods_json")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  facility              Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@map("facility_settings")
+}
+
+model Department {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  code           String
+  name           String
+  description    String?
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  facility       Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, code])
+  @@index([facilityId])
+  @@map("departments")
+}
+
+model Service {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  departmentId   String?  @map("department_id") @db.Uuid
+  code           String
+  name           String
+  category       String
+  price          Decimal  @db.Decimal(12, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  facility       Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, code])
+  @@index([facilityId])
+  @@map("services")
+}
+
+model Role {
+  id              String           @id @default(uuid()) @db.Uuid
+  code            String           @unique
+  name            String
+  description     String?
+  isSystem        Boolean          @default(true) @map("is_system")
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              String           @id @default(uuid()) @db.Uuid
+  code            String           @unique
+  module          String
+  description     String?
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id                   String        @id @default(uuid()) @db.Uuid
+  organizationId       String        @map("organization_id") @db.Uuid
+  facilityId           String        @map("facility_id") @db.Uuid
+  departmentId         String?       @map("department_id") @db.Uuid
+  email                String        @unique
+  fullName             String        @map("full_name")
+  staffCode            String?       @map("staff_code")
+  licenseNumber        String?       @map("license_number")
+  passwordHash         String        @map("password_hash")
+  isActive             Boolean       @default(true) @map("is_active")
+  failedLoginAttempts  Int           @default(0) @map("failed_login_attempts")
+  lockedUntil          DateTime?     @map("locked_until")
+  mustResetPassword    Boolean       @default(false) @map("must_reset_password")
+  lastLoginAt          DateTime?     @map("last_login_at")
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+
+  facility             Facility      @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  userRoles            UserRole[]
+  sessions             UserSession[]
+
+  @@index([organizationId, facilityId])
+  @@map("users")
+}
+
+model UserRole {
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserSession {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  facilityId       String   @map("facility_id") @db.Uuid
+  tokenHash        String   @unique @map("token_hash")
+  ipAddress        String?  @map("ip_address")
+  userAgent        String?  @map("user_agent")
+  expiresAt        DateTime @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model Patient {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  facilityId          String   @map("facility_id") @db.Uuid
+  patientNumber       String   @map("patient_number")
+  firstName           String   @map("first_name")
+  middleName          String?  @map("middle_name")
+  lastName            String   @map("last_name")
+  dateOfBirth         DateTime @map("date_of_birth") @db.Date
+  gender              String
+  phone               String
+  email               String?
+  nationality         String?
+  maritalStatus       String?  @map("marital_status")
+  occupation          String?
+  bloodGroup          String?  @map("blood_group")
+  genotype            String?
+  photoDataUrl        String?  @map("photo_data_url")
+  qrToken             String   @unique @map("qr_token")
+  isArchived          Boolean  @default(false) @map("is_archived")
+  registeredBy        String   @map("registered_by") @db.Uuid
+  registrationDate    DateTime @default(now()) @map("registration_date")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  facility            Facility @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  addresses           PatientAddress[]
+  contacts            PatientContact[]
+  identifiers         PatientIdentifier[]
+  allergies           PatientAllergy[]
+  conditions          PatientCondition[]
+  medicalHistory      PatientMedicalHistory[]
+  documents           PatientDocument[]
+  encounters          Encounter[]
+
+  @@unique([facilityId, patientNumber])
+  @@index([facilityId, lastName, firstName])
+  @@index([facilityId, phone])
+  @@map("patients")
+}
+
+model PatientAddress {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  facilityId     String  @map("facility_id") @db.Uuid
+  patientId      String  @map("patient_id") @db.Uuid
+  streetAddress  String  @map("street_address")
+  lga            String?
+  state          String?
+  country        String  @default("Nigeria")
+  isPrimary      Boolean @default(true) @map("is_primary")
+
+  patient        Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId])
+  @@map("patient_addresses")
+}
+
+model PatientContact {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  facilityId     String  @map("facility_id") @db.Uuid
+  patientId      String  @map("patient_id") @db.Uuid
+  contactType    String  @map("contact_type")
+  fullName       String  @map("full_name")
+  relationship   String?
+  phone          String
+
+  patient        Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId])
+  @@map("patient_contacts")
+}
+
+model PatientIdentifier {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  facilityId     String  @map("facility_id") @db.Uuid
+  patientId      String  @map("patient_id") @db.Uuid
+  idType         String  @map("id_type")
+  idValue        String  @map("id_value")
+
+  patient        Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, idType, idValue])
+  @@map("patient_identifiers")
+}
+
+model PatientAllergy {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  allergen       String
+  reaction       String?
+  severity       String   @default("MODERATE")
+  sourceType     String   @default("PATIENT_REPORTED") @map("source_type")
+  recordedBy     String   @map("recorded_by") @db.Uuid
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId])
+  @@map("patient_allergies")
+}
+
+model PatientCondition {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  conditionName  String   @map("condition_name")
+  status         String   @default("ACTIVE")
+  isChronic      Boolean  @default(false) @map("is_chronic")
+  diagnosedDate  DateTime? @map("diagnosed_date")
+  notes          String?
+  recordedBy     String   @map("recorded_by") @db.Uuid
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId])
+  @@map("patient_conditions")
+}
+
+model PatientMedicalHistory {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  facilityId         String   @map("facility_id") @db.Uuid
+  patientId          String   @map("patient_id") @db.Uuid
+  category           String
+  title              String
+  details            String
+  eventDate          DateTime? @map("event_date")
+  verificationStatus String   @default("UNVERIFIED") @map("verification_status")
+  authorId           String   @map("author_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  patient            Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId, createdAt])
+  @@map("patient_medical_history")
+}
+
+model PatientDocument {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  category       String
+  fileName       String   @map("file_name")
+  mimeType       String   @map("mime_type")
+  storagePath    String   @map("storage_path")
+  uploadedBy     String   @map("uploaded_by") @db.Uuid
+  uploadedAt     DateTime @default(now()) @map("uploaded_at")
+
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, patientId])
+  @@map("patient_documents")
+}
+
+model Encounter {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  departmentId   String?  @map("department_id") @db.Uuid
+  clinicianId    String?  @map("clinician_id") @db.Uuid
+  encounterType  String   @map("encounter_type")
+  status         String   @default("OPEN")
+  startedAt      DateTime @default(now()) @map("started_at")
+  closedAt       DateTime? @map("closed_at")
+
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Restrict)
+
+  @@index([facilityId, patientId, startedAt])
+  @@map("encounters")
+}
+
+model ClinicalNote {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  facilityId          String   @map("facility_id") @db.Uuid
+  encounterId         String   @map("encounter_id") @db.Uuid
+  patientId           String   @map("patient_id") @db.Uuid
+  authorId            String   @map("author_id") @db.Uuid
+  templateName        String?  @map("template_name")
+  chiefComplaint      String   @map("chief_complaint")
+  historyOfIllness    String?  @map("history_of_illness")
+  physicalExam        String?  @map("physical_exam")
+  treatmentPlan       String?  @map("treatment_plan")
+  followUpDate        DateTime? @map("follow_up_date")
+  status              String   @default("DRAFT")
+  signedBy            String?  @map("signed_by") @db.Uuid
+  signedAt            DateTime? @map("signed_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([facilityId, patientId, createdAt])
+  @@map("clinical_notes")
+}
+
+model Diagnosis {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  encounterId    String   @map("encounter_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  icdCode        String?  @map("icd_code")
+  description    String
+  diagnosisType  String   @default("PROVISIONAL") @map("diagnosis_type")
+  recordedBy     String   @map("recorded_by") @db.Uuid
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  @@index([facilityId, patientId])
+  @@map("diagnoses")
+}
+
+model VitalSign {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  facilityId         String   @map("facility_id") @db.Uuid
+  encounterId        String?  @map("encounter_id") @db.Uuid
+  patientId          String   @map("patient_id") @db.Uuid
+  systolicBp         Int?     @map("systolic_bp")
+  diastolicBp        Int?     @map("diastolic_bp")
+  pulseRate          Int?     @map("pulse_rate")
+  temperatureC       Decimal? @map("temperature_c") @db.Decimal(4, 1)
+  respiratoryRate    Int?     @map("respiratory_rate")
+  oxygenSaturation   Int?     @map("oxygen_saturation")
+  heightCm           Decimal? @map("height_cm") @db.Decimal(5, 1)
+  weightKg           Decimal? @map("weight_kg") @db.Decimal(5, 1)
+  bmi                Decimal? @db.Decimal(4, 1)
+  bloodGlucoseMmol   Decimal? @map("blood_glucose_mmol") @db.Decimal(5, 2)
+  sourceClassification String @default("MANUALLY_MEASURED") @map("source_classification")
+  alertFlagged       Boolean  @default(false) @map("alert_flagged")
+  alertSummary       String?  @map("alert_summary")
+  nursingNotes       String?  @map("nursing_notes")
+  recordedBy         String   @map("recorded_by") @db.Uuid
+  recordedAt         DateTime @default(now()) @map("recorded_at")
+
+  @@index([facilityId, patientId, recordedAt])
+  @@map("vital_signs")
+}
+
+model Prescription {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  encounterId    String   @map("encounter_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  prescriberId   String   @map("prescriber_id") @db.Uuid
+  status         String   @default("ACTIVE")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, patientId])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  prescriptionId String   @map("prescription_id") @db.Uuid
+  medicationName String   @map("medication_name")
+  genericName    String?  @map("generic_name")
+  dosage         String
+  frequency      String
+  route          String   @default("Oral")
+  durationDays   Int      @map("duration_days")
+  quantityPrescribed Int  @map("quantity_prescribed")
+  quantityDispensed  Int  @default(0) @map("quantity_dispensed")
+  instructions   String?
+
+  @@index([facilityId, prescriptionId])
+  @@map("prescription_items")
+}
+
+model MedicationAdministration {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  facilityId         String   @map("facility_id") @db.Uuid
+  patientId          String   @map("patient_id") @db.Uuid
+  prescriptionItemId String?  @map("prescription_item_id") @db.Uuid
+  medicationName     String   @map("medication_name")
+  doseGiven          String   @map("dose_given")
+  route              String
+  administeredBy     String   @map("administered_by") @db.Uuid
+  administeredAt     DateTime @default(now()) @map("administered_at")
+  notes              String?
+
+  @@index([facilityId, patientId])
+  @@map("medication_administrations")
+}
+
+model Admission {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  encounterId    String?  @map("encounter_id") @db.Uuid
+  wardName       String   @map("ward_name")
+  bedNumber      String   @map("bed_number")
+  admittingDoctorId String @map("admitting_doctor_id") @db.Uuid
+  reason         String
+  status         String   @default("ADMITTED")
+  admittedAt     DateTime @default(now()) @map("admitted_at")
+  dischargedAt   DateTime? @map("discharged_at")
+
+  @@index([facilityId, status])
+  @@map("admissions")
+}
+
+model DischargeSummary {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  facilityId       String   @map("facility_id") @db.Uuid
+  admissionId      String   @unique @map("admission_id") @db.Uuid
+  patientId        String   @map("patient_id") @db.Uuid
+  dischargeDiagnosis String @map("discharge_diagnosis")
+  hospitalCourse   String   @map("hospital_course")
+  dischargeMedications String? @map("discharge_medications")
+  followUpInstructions String? @map("follow_up_instructions")
+  signedBy         String   @map("signed_by") @db.Uuid
+  signedAt         DateTime @default(now()) @map("signed_at")
+
+  @@map("discharge_summaries")
+}
+
+model LabTest {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  facilityId          String   @map("facility_id") @db.Uuid
+  code                String
+  name                String
+  category            String
+  unit                String?
+  referenceRangeText  String?  @map("reference_range_text")
+  referenceMin        Decimal? @map("reference_min") @db.Decimal(10, 3)
+  referenceMax        Decimal? @map("reference_max") @db.Decimal(10, 3)
+  isRangeConfigured   Boolean  @default(false) @map("is_range_configured")
+  rangeApprovedBy     String?  @map("range_approved_by") @db.Uuid
+  rangeApprovedAt     DateTime? @map("range_approved_at")
+  price               Decimal  @db.Decimal(12, 2)
+  isActive            Boolean  @default(true) @map("is_active")
+
+  @@unique([facilityId, code])
+  @@map("lab_tests")
+}
+
+model LabOrder {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  encounterId    String?  @map("encounter_id") @db.Uuid
+  orderedBy      String   @map("ordered_by") @db.Uuid
+  priority       String   @default("ROUTINE")
+  status         String   @default("PENDING")
+  clinicalNotes  String?  @map("clinical_notes")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, status, createdAt])
+  @@map("lab_orders")
+}
+
+model LabOrderItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  facilityId   String   @map("facility_id") @db.Uuid
+  labOrderId   String   @map("lab_order_id") @db.Uuid
+  labTestId    String   @map("lab_test_id") @db.Uuid
+  status       String   @default("PENDING")
+
+  @@index([facilityId, labOrderId])
+  @@map("lab_order_items")
+}
+
+model LabSample {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  facilityId      String   @map("facility_id") @db.Uuid
+  labOrderId      String   @map("lab_order_id") @db.Uuid
+  patientId       String   @map("patient_id") @db.Uuid
+  accessionNumber String   @map("accession_number")
+  specimenType    String   @map("specimen_type")
+  status          String   @default("COLLECTED")
+  collectedBy     String   @map("collected_by") @db.Uuid
+  collectedAt     DateTime @default(now()) @map("collected_at")
+
+  @@unique([facilityId, accessionNumber])
+  @@map("lab_samples")
+}
+
+model LabResult {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  facilityId      String   @map("facility_id") @db.Uuid
+  labOrderItemId  String   @map("lab_order_item_id") @db.Uuid
+  labOrderId      String   @map("lab_order_id") @db.Uuid
+  labSampleId     String   @map("lab_sample_id") @db.Uuid
+  patientId       String   @map("patient_id") @db.Uuid
+  resultValue     String   @map("result_value")
+  unit            String?
+  referenceUsed   String?  @map("reference_used")
+  abnormalFlag    String   @default("NORMAL") @map("abnormal_flag")
+  status          String   @default("ENTERED")
+  enteredBy       String   @map("entered_by") @db.Uuid
+  enteredAt       DateTime @default(now()) @map("entered_at")
+  comments        String?
+
+  @@index([facilityId, patientId])
+  @@map("lab_results")
+}
+
+model LabResultVerification {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  labResultId    String   @map("lab_result_id") @db.Uuid
+  verifiedBy     String   @map("verified_by") @db.Uuid
+  action         String
+  notes          String?
+  verifiedAt     DateTime @default(now()) @map("verified_at")
+
+  @@index([facilityId, labResultId])
+  @@map("lab_result_verifications")
+}
+
+model DiagnosticOrder {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  encounterId    String?  @map("encounter_id") @db.Uuid
+  modality       String
+  procedureName  String   @map("procedure_name")
+  clinicalIndication String? @map("clinical_indication")
+  scheduledAt    DateTime? @map("scheduled_at")
+  status         String   @default("REQUESTED")
+  orderedBy      String   @map("ordered_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, status])
+  @@map("diagnostic_orders")
+}
+
+model DiagnosticReport {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  facilityId        String   @map("facility_id") @db.Uuid
+  diagnosticOrderId String   @unique @map("diagnostic_order_id") @db.Uuid
+  patientId         String   @map("patient_id") @db.Uuid
+  findings          String
+  impression        String
+  attachmentName    String?  @map("attachment_name")
+  status            String   @default("DRAFT")
+  reportedBy        String   @map("reported_by") @db.Uuid
+  verifiedBy        String?  @map("verified_by") @db.Uuid
+  verifiedAt        DateTime? @map("verified_at")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@map("diagnostic_reports")
+}
+
+model Appointment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  departmentId   String?  @map("department_id") @db.Uuid
+  doctorId       String?  @map("doctor_id") @db.Uuid
+  visitType      String   @default("SCHEDULED") @map("visit_type")
+  scheduledAt    DateTime @map("scheduled_at")
+  status         String   @default("SCHEDULED")
+  reason         String?
+  createdBy      String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, scheduledAt, status])
+  @@map("appointments")
+}
+
+model QueueEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  departmentId   String?  @map("department_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  appointmentId  String?  @map("appointment_id") @db.Uuid
+  queueNumber    String   @map("queue_number")
+  queueDate      String   @map("queue_date")
+  status         String   @default("WAITING")
+  calledAt       DateTime? @map("called_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([facilityId, queueDate, queueNumber])
+  @@map("queues")
+}
+
+model Invoice {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  encounterId    String?  @map("encounter_id") @db.Uuid
+  invoiceNumber  String   @map("invoice_number")
+  subtotal       Decimal  @db.Decimal(12, 2)
+  discount       Decimal  @default(0) @db.Decimal(12, 2)
+  totalAmount    Decimal  @map("total_amount") @db.Decimal(12, 2)
+  amountPaid     Decimal  @default(0) @map("amount_paid") @db.Decimal(12, 2)
+  status         String   @default("UNPAID")
+  createdBy      String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([facilityId, invoiceNumber])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  invoiceId      String   @map("invoice_id") @db.Uuid
+  serviceId      String?  @map("service_id") @db.Uuid
+  category       String
+  description    String
+  quantity       Int      @default(1)
+  unitPrice      Decimal  @map("unit_price") @db.Decimal(12, 2)
+  lineTotal      Decimal  @map("line_total") @db.Decimal(12, 2)
+
+  @@index([facilityId, invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  invoiceId      String   @map("invoice_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  amount         Decimal  @db.Decimal(12, 2)
+  paymentMethod  String   @map("payment_method")
+  reference      String?
+  status         String   @default("CONFIRMED")
+  recordedBy     String   @map("recorded_by") @db.Uuid
+  paidAt         DateTime @default(now()) @map("paid_at")
+
+  @@index([facilityId, paidAt])
+  @@map("payments")
+}
+
+model Receipt {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  paymentId      String   @unique @map("payment_id") @db.Uuid
+  invoiceId      String   @map("invoice_id") @db.Uuid
+  receiptNumber  String   @map("receipt_number")
+  issuedAt       DateTime @default(now()) @map("issued_at")
+
+  @@unique([facilityId, receiptNumber])
+  @@map("receipts")
+}
+
+model PharmacyItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  sku            String
+  brandName      String   @map("brand_name")
+  genericName    String   @map("generic_name")
+  category       String
+  strength       String
+  dosageForm     String   @map("dosage_form")
+  reorderLevel   Int      @default(20) @map("reorder_level")
+  unitPrice      Decimal  @map("unit_price") @db.Decimal(12, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+
+  @@unique([facilityId, sku])
+  @@map("pharmacy_items")
+}
+
+model InventoryBatch {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  facilityId      String   @map("facility_id") @db.Uuid
+  pharmacyItemId  String   @map("pharmacy_item_id") @db.Uuid
+  batchNumber     String   @map("batch_number")
+  expiryDate      DateTime @map("expiry_date") @db.Date
+  quantityOnHand  Int      @map("quantity_on_hand")
+  receivedAt      DateTime @default(now()) @map("received_at")
+
+  @@index([facilityId, pharmacyItemId, expiryDate])
+  @@map("inventory_batches")
+}
+
+model DispensingRecord {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  facilityId         String   @map("facility_id") @db.Uuid
+  patientId          String   @map("patient_id") @db.Uuid
+  prescriptionId     String?  @map("prescription_id") @db.Uuid
+  prescriptionItemId String?  @map("prescription_item_id") @db.Uuid
+  pharmacyItemId     String   @map("pharmacy_item_id") @db.Uuid
+  batchId            String   @map("batch_id") @db.Uuid
+  quantityDispensed  Int      @map("quantity_dispensed")
+  unitPrice          Decimal  @map("unit_price") @db.Decimal(12, 2)
+  dispensedBy        String   @map("dispensed_by") @db.Uuid
+  dispensedAt        DateTime @default(now()) @map("dispensed_at")
+
+  @@index([facilityId, patientId, dispensedAt])
+  @@map("dispensing_records")
+}
+
+model PatientConsent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  consentType    String   @map("consent_type")
+  granted        Boolean
+  recordedBy     String   @map("recorded_by") @db.Uuid
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  @@map("patient_consents")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  facilityId     String?  @map("facility_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  action         String
+  resourceType   String   @map("resource_type")
+  resourceId     String?  @map("resource_id")
+  detailsJson    Json?    @map("details_json")
+  ipAddress      String?  @map("ip_address")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, createdAt])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  facilityId     String   @map("facility_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  severity       String   @default("INFO")
+  title          String
+  message        String
+  isRead         Boolean  @default(false) @map("is_read")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([facilityId, isRead])
+  @@map("notifications")
+}
+
+model MedicalRecordAmendment {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  facilityId      String   @map("facility_id") @db.Uuid
+  patientId       String   @map("patient_id") @db.Uuid
+  recordType      String   @map("record_type")
+  recordId        String   @map("record_id") @db.Uuid
+  previousContent String   @map("previous_content")
+  amendedContent  String   @map("amended_content")
+  reason          String
+  amendedBy       String   @map("amended_by") @db.Uuid
+  amendedAt       DateTime @default(now()) @map("amended_at")
+
+  @@index([facilityId, patientId, recordId])
+  @@map("medical_record_amendments")
+}
+
+model BackupLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  facilityId     String?  @map("facility_id") @db.Uuid
+  fileName       String   @map("file_name")
+  checksumSha256 String   @map("checksum_sha256")
+  sizeBytes      Int      @map("size_bytes")
+  encrypted      Boolean  @default(true)
+  action         String
+  performedBy    String   @map("performed_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("backup_logs")
+}

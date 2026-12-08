@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: meditrack-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meditrack
+      POSTGRES_USER: meditrack_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}
+    volumes:
+      - meditrack_pgdata:/var/lib/postgresql/data
+      - ../prisma/migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - meditrack_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meditrack_app -d meditrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    container_name: meditrack-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://meditrack_app:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_PASSWORD}@postgres:5432/meditrack?schema=public
+      DATA_DIR: /var/lib/meditrack/data
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE}
+    volumes:
+      - meditrack_appdata:/var/lib/meditrack/data
+      - meditrack_backups:/var/lib/meditrack/backups
+    networks:
+      - meditrack_internal
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: meditrack-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/meditrack.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - meditrack_internal
+
+volumes:
+  meditrack_pgdata:
+  meditrack_appdata:
+  meditrack_backups:
+
+networks:
+  meditrack_internal:
+    driver: bridge
+    internal: false
